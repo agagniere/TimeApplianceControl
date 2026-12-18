@@ -90,7 +90,10 @@ pub fn build(b: *std.Build) void {
         });
         const e2e_exe = addExecutable(b, name ++ "-e2e", tapctl, target, optimize, e2e_mod);
         const cases = [_]struct { []const u8, E2eCase }{
-            .{ "test/fixtures/facebook", .{ .args = &.{ "--ocp-number", "0" } } },
+            .{ "test/fixtures/facebook", .{
+                .args = &.{ "--ocp-number", "0" },
+                .stdout_match = "\"clock_status\":{\"offset\":{\"value\":-2,\"unit\":\"ns\"},\"drift_per_adjustment_interval\":{\"value\":1153,\"unit\":\"ns/adjustment_interval\"}}",
+            } },
             .{ "test/fixtures/art", .{ .args = &.{ "--ocp-number", "2" } } },
             .{ "test/failures/pci-delay-estimation", .{ .stderr_match = "adjustment is 4294967293ns (displayed by the driver as -3)" } },
             .{ "test/failures/unflashed-eeprom", .{ .stderr_match = "Unable to read serial number of ocp0: InvalidCharacter" } },
@@ -138,6 +141,7 @@ const E2eCase = struct {
     exit_code: u8 = 0,
     /// The failure is expected to be detected and reported
     stderr_match: ?[]const u8 = null,
+    stdout_match: ?[]const u8 = null,
 };
 
 fn addE2eRun(b: *std.Build, step: *std.Build.Step, exe: *std.Build.Step.Compile, case_name: []const u8, root: std.Build.LazyPath, case: E2eCase) void {
@@ -152,6 +156,8 @@ fn addE2eRun(b: *std.Build, step: *std.Build.Step, exe: *std.Build.Step.Compile,
         run.expectStdErrMatch(match)
     else
         _ = run.captureStdErr(.{}); // Logs, rerun the command printed on failure to see them
+    if (case.stdout_match) |match|
+        run.expectStdOutMatch(match);
     run.has_side_effects = true; // The content of the fixture is not tracked by the cache
     step.dependOn(&run.step);
 }
