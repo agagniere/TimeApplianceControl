@@ -257,22 +257,8 @@ pub const Timecard = struct {
                 }
                 try card.put(arena, "gnss", .{ .object = gnss });
             }
-            if (self.clock_status) |clock_status| {
-                var status_object: std.json.ObjectMap = .empty;
-                {
-                    var offset: std.json.ObjectMap = .empty;
-                    try offset.put(arena, "value", .{ .integer = clock_status.offset });
-                    try offset.put(arena, "unit", .{ .string = try arena.dupe(u8, "ns") });
-                    try status_object.put(arena, "offset", .{ .object = offset });
-                }
-                {
-                    var drift: std.json.ObjectMap = .empty;
-                    try drift.put(arena, "value", .{ .integer = clock_status.drift });
-                    try drift.put(arena, "unit", .{ .string = try arena.dupe(u8, "ns/s") });
-                    try status_object.put(arena, "drift", .{ .object = drift });
-                }
-                try card.put(arena, "clock_status", .{ .object = status_object });
-            }
+            if (self.clock_status) |clock_status|
+                try card.put(arena, "clock_status", try clock_status.to_json(arena));
             {
                 var smas: std.json.Array = .init(arena);
                 for (self.ios) |io| {

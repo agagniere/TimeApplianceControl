@@ -55,16 +55,36 @@ pub const GnssSync = union(enum) {
 pub const ClockStatus = struct {
     /// The last phase correction, in nanoseconds
     offset: i32,
-    /// The frequency correction, accumulated over the successive corrections,
-    /// in nanoseconds per adjustment interval, which the PPS slave keeps at about a second
-    drift: i32,
+    /// The raw frequency correction, accumulated over the successive corrections,
+    /// in nanoseconds per adjustment interval. The kernel doesn't expose that interval,
+    /// so this value cannot be converted to a per-second rate.
+    drift_per_adjustment_interval: i32,
+
+    pub const drift_unit = "ns/adjustment_interval";
 
     /// Fails with `error.FileNotFound` without logging when the card doesn't expose them
     pub fn read(io: std.Io, dir: std.Io.Dir) !ClockStatus {
         return .{
             .offset = try readStatus(io, dir, "clock_status_offset"),
-            .drift = try readStatus(io, dir, "clock_status_drift"),
+            .drift_per_adjustment_interval = try readStatus(io, dir, "clock_status_drift"),
         };
+    }
+
+    pub fn to_json(self: ClockStatus, arena: std.mem.Allocator) !std.json.Value {
+        var status_object: std.json.ObjectMap = .empty;
+        {
+            var offset: std.json.ObjectMap = .empty;
+            try offset.put(arena, "value", .{ .integer = self.offset });
+            try offset.put(arena, "unit", .{ .string = "ns" });
+            try status_object.put(arena, "offset", .{ .object = offset });
+        }
+        {
+            var drift: std.json.ObjectMap = .empty;
+            try drift.put(arena, "value", .{ .integer = self.drift_per_adjustment_interval });
+            try drift.put(arena, "unit", .{ .string = drift_unit });
+            try status_object.put(arena, "drift_per_adjustment_interval", .{ .object = drift });
+        }
+        return .{ .object = status_object };
     }
 
     fn readStatus(io: std.Io, dir: std.Io.Dir, filename: []const u8) !i32 {
@@ -84,4 +104,27 @@ test "GnssSync.parse" {
     try std.testing.expectError(error.InvalidFormat, GnssSync.parse("LOST @ 2026-11-21 14:03:36"));
     try std.testing.expectError(error.InvalidFormat, GnssSync.parse("LOST @ 2026-11-21T14:03"));
     try std.testing.expectError(error.InvalidFormat, GnssSync.parse("LOST"));
+}
+
+test "ClockStatus.read preserves the raw drift" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "clock_status_offset", .data = "-2\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "clock_status_drift", .data = "1153\n" });
+
+    try std.testing.expectEqual(ClockStatus{ .offset = -2, .drift_per_adjustment_interval = 1153 }, try ClockStatus.read(io, tmp.dir));
+}
+
+test "ClockStatus.to_json labels drift per adjustment interval" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const json = try (ClockStatus{ .offset = -2, .drift_per_adjustment_interval = 1153 }).to_json(arena_state.allocator());
+
+    const offset = json.object.get("offset").?;
+    try std.testing.expectEqual(@as(i64, -2), offset.object.get("value").?.integer);
+    try std.testing.expectEqualStrings("ns", offset.object.get("unit").?.string);
+    const drift = json.object.get("drift_per_adjustment_interval").?;
+    try std.testing.expectEqual(@as(i64, 1153), drift.object.get("value").?.integer);
+    try std.testing.expectEqualStrings("ns/adjustment_interval", drift.object.get("unit").?.string);
 }

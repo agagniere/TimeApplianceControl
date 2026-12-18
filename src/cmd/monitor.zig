@@ -265,17 +265,17 @@ pub fn main(init: std.process.Init) !u8 {
         .unit = "1",
         .description = "1 while the timecard receives a valid GNSS signal, 0 once it is lost",
     }) else null;
-    const ClockStatus = struct { offset: *otel.metrics.Histogram(i64), drift: *otel.metrics.Histogram(i64) };
+    const ClockStatus = struct { offset: *otel.metrics.Histogram(i64), drift_per_adjustment_interval: *otel.metrics.Histogram(i64) };
     const clock_status: ?ClockStatus = if (timecard.clock_status != null) .{
         .offset = try meter.createHistogram(i64, .{
             .name = "timecard.clock_status.offset",
             .unit = "ns",
             .description = "Last phase correction applied by the firmware of the timecard to discipline its clock",
         }),
-        .drift = try meter.createHistogram(i64, .{
-            .name = "timecard.clock_status.drift",
-            .unit = "ns/s",
-            .description = "Frequency correction applied by the firmware of the timecard to discipline its clock",
+        .drift_per_adjustment_interval = try meter.createHistogram(i64, .{
+            .name = "timecard.clock_status.drift_per_adjustment_interval",
+            .unit = tap.ClockStatus.drift_unit,
+            .description = "Raw frequency correction applied by the firmware of the timecard to discipline its clock; the kernel doesn't expose its adjustment interval",
         }),
     } else null;
 
@@ -311,7 +311,7 @@ pub fn main(init: std.process.Init) !u8 {
                 return error.ReadingFailed;
             };
             try histograms.offset.recordWithSlice(current.offset, attributes.items);
-            try histograms.drift.recordWithSlice(current.drift, attributes.items);
+            try histograms.drift_per_adjustment_interval.recordWithSlice(current.drift_per_adjustment_interval, attributes.items);
         }
         try io.sleep(interval, .awake);
     }
