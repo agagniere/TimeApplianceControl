@@ -113,6 +113,14 @@ fn relativeToRoot(path: []const u8) []const u8 {
     return if (relative.len == 0) "." else relative;
 }
 
+/// Read an optional status attribute, mapping only its absence to null
+fn readOptionalStatus(comptime Status: type, io: std.Io, dir: std.Io.Dir) !?Status {
+    return Status.read(io, dir) catch |err| switch (err) {
+        error.FileNotFound => null,
+        else => return err,
+    };
+}
+
 /// Time Appliance handle
 pub const Timecard = struct {
     /// Owns all the memory of the fields, freed at once
@@ -212,8 +220,8 @@ pub const Timecard = struct {
             .available_input_formats = try readListFromFile(arena, io, dir, "available_sma_inputs", .{ .location = "timecard's sysfs" }),
             .available_output_formats = try readListFromFile(arena, io, dir, "available_sma_outputs", .{ .location = "timecard's sysfs" }),
             .pci_delay_compensation = pci_delay,
-            .gnss_sync = GnssSync.read(io, dir) catch null,
-            .clock_status = ClockStatus.read(io, dir) catch null,
+            .gnss_sync = try readOptionalStatus(GnssSync, io, dir),
+            .clock_status = try readOptionalStatus(ClockStatus, io, dir),
         };
         result.arena = arena_state;
         return result;
@@ -363,6 +371,24 @@ pub const Timecard = struct {
         return .{ .object = top };
     }
 };
+
+test "optional status reads only map FileNotFound to null" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try std.testing.expectEqual(@as(?GnssSync, null), try readOptionalStatus(GnssSync, io, tmp.dir));
+    try std.testing.expectEqual(@as(?ClockStatus, null), try readOptionalStatus(ClockStatus, io, tmp.dir));
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "clock_status_offset", .data = "1\n" });
+    try std.testing.expectEqual(@as(?ClockStatus, null), try readOptionalStatus(ClockStatus, io, tmp.dir));
+
+    const oversized: [max_attribute_size]u8 = @splat('x');
+    try tmp.dir.writeFile(io, .{ .sub_path = "gnss_sync", .data = &oversized });
+    try std.testing.expectError(error.FileTooBig, readOptionalStatus(GnssSync, io, tmp.dir));
+    try tmp.dir.writeFile(io, .{ .sub_path = "clock_status_offset", .data = &oversized });
+    try std.testing.expectError(error.FileTooBig, readOptionalStatus(ClockStatus, io, tmp.dir));
+}
 
 test {
     _ = @import("pci.zig");
